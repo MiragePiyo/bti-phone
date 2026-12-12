@@ -1,0 +1,380 @@
+@import "tailwindcss";
+@import "konsta/theme.css";
+@config "../tailwind.config.cjs";
+@plugin "../node_modules/konsta/plugin-colors.js";
+
+@theme {
+    --color-brand-primary: #007aff;
+    --color-brand-red: #ff0000;
+    --color-brand-green: #00c950;
+
+    /* このUIは常に狭い固定幅のスマホ枠内で描画されるが、FiveM NUIのビューポートは
+       ゲーム全体の解像度（md/sm以上）になる。そのままだと Konsta の md:/sm: デスクトップ適応
+       （例: Tabbar を w-auto で中央寄せ、Notification を 568px 幅で中央寄せ）が誤発動し、
+       タブバー等がスマホ内で中央に縮こまってしまう。
+       アプリ自身はレスポンシブ指定を一切使っていないため、全ブレークポイントを事実上無効化
+       （巨大化）して、常にモバイル（ベース）レイアウトで描画されるようにする。 */
+    --breakpoint-sm: 9999px;
+    --breakpoint-md: 9999px;
+    --breakpoint-lg: 9999px;
+    --breakpoint-xl: 9999px;
+    --breakpoint-2xl: 9999px;
+}
+
+@layer base {
+    * {
+        margin: 0;
+        padding: 0;
+        font-smooth: auto;
+    }
+
+    *:focus {
+        outline: none;
+    }
+
+    html, body {
+        height: 100vh;
+        width: 100vw;
+        overflow: hidden;
+    }
+
+    /* ネイティブアプリらしさを損なう「ドラッグで水色反転」のテキスト選択を無効化する。
+       入力欄(input/textarea)だけは通常通り選択・編集できるよう明示的に除外する。 */
+    * {
+        -webkit-user-select: none;
+        user-select: none;
+    }
+    input, textarea {
+        -webkit-user-select: text;
+        user-select: text;
+    }
+
+    /* Konsta UIのNavbar/Tabbar等が参照するセーフエリア変数。
+       StatusBar.svelteの高さ(h-15.5 = 62px)と一致させることで、
+       Navbarが自動的にステータスバーの下まで余白とすりガラス効果を確保する。 */
+    :root {
+        --k-safe-area-top: 62px;
+    }
+}
+
+/* FiveM の CEF(Chromium) は CSS の :has(+ :is(...)) が正しく効かず、Konsta が
+   BlockTitle に付与する間隔詰め(has-[+:is(.k-list,...)]:-mb-6)が無視される。
+   その結果、BlockTitle は base の -mb-2(-0.5rem) のままとなり、直後の List の
+   mt-8(2rem) と相殺しても間隔が 1.5rem に広がる（ブラウザでは -1.5rem に詰まり 0.5rem）。
+   :has() の対応可否は @supports でも CEF では正しく判定できないため、main.ts で
+   CEF 環境時のみ付与する .env-game でスコープし、List 側から間隔を詰め直す。
+   ブラウザ(dev)には .env-game が付かないため一切影響しない。 */
+.env-game :is(.k-block-title) + :is(.k-list, .k-block, .k-block-header, .k-block-footer, .k-table) {
+    margin-top: 1rem; /* CEF の BlockTitle -mb-2(-0.5rem) と相殺して 0.5rem 間隔に */
+}
+
+/* BlockTitle 直後の Card の余白補正（CEF環境等での重なり防止） */
+.k-block-title + .k-card {
+    margin-top: 1.5rem !important;
+}
+
+/* これはスマートフォンのUIなので、**どこにもネイティブのスクロールバーを出さない**。
+
+   個別の要素に .no-scrollbar を付けて回る運用だったが、付け忘れた要素や
+   Konsta等が内部で生成する要素で一瞬バーが見える取りこぼしが出ていた
+   （投稿画面を開いた瞬間など）。要素を特定して潰すいたちごっこをやめ、
+   既定で全要素から消す方針にする。スクロール機能自体は残る。 */
+* {
+    scrollbar-width: none;      /* Firefox */
+    -ms-overflow-style: none;   /* 旧Edge/IE */
+}
+*::-webkit-scrollbar {
+    display: none;              /* Chromium(CEF含む)/Safari */
+}
+
+/* 個別指定は残す。上の全体指定が将来外れても、
+   主要なスクロール領域は影響を受けないようにするため。 */
+.no-scrollbar {
+    scrollbar-width: none;      /* Firefox */
+    -ms-overflow-style: none;   /* 旧Edge/IE */
+}
+.no-scrollbar::-webkit-scrollbar {
+    display: none;              /* Chromium(CEF含む)/Safari */
+}
+
+/* Messagebar(Konsta)内部の textarea は no-scrollbar クラスを直接付与できない
+   （ラッパー div にしか class を渡せない構造）ため、複数行入力時のスクロールバーを
+   ここで個別に消す。 */
+.k-messagebar textarea {
+    scrollbar-width: none;      /* Firefox */
+    -ms-overflow-style: none;   /* 旧Edge/IE */
+}
+.k-messagebar textarea::-webkit-scrollbar {
+    display: none;              /* Chromium(CEF含む)/Safari */
+}
+
+/* === FiveM NUI 透過対策 (.env-game スコープ) ===
+   ブラウザdevでは html/body の背景が white のため、半透明要素の背後は白になり
+   透過・ぼかしが視覚的に問題にならない。
+   FiveM CEF では NUI レイヤーがゲーム3D映像の上に透明オーバーレイとして重なるため、
+   半透明要素の背後がゲーム映像になり透けて見える。
+   以下はゲーム環境でのみ有効な修正。 */
+
+/* ① Glass コンポーネント (TabbarのToolbarPane丸ピル・Dialog本体) の修正
+      backdrop-filter を無効化し、背景色を不透明に固定する。
+      ライトモード: bg-ios-light-glass = rgba(255,255,255,0.75) → 完全不透明白
+      ダークモード: bg-ios-dark-glass  = rgba(50,50,50,0.5)    → 完全不透明ダーク
+      k-fab (ツイートボタン等) は独自の青色を持つため除外する。 */
+.env-game .k-glass:not(.k-fab) {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background-color: rgb(255 255 255 / 0.97) !important;
+}
+.env-game .dark .k-glass:not(.k-fab) {
+    background-color: rgb(40 40 40 / 0.97) !important;
+}
+
+/* ② Dialog バックドロップの修正
+      konsta の Dialog バックドロップは position:fixed + w-full h-full で描画される。
+      FiveM CEF では fixed の containing block 判定が transform を無視するため、
+      bg-black/50 のバックドロップがゲーム画面全体(ビューポート全体)を暗くしてしまう。
+      ゲーム内では背後がゲーム映像であり「スマホ画面の外側」を暗くする意味がないため、
+      バックドロップを完全透明にしてクリック検知のみ残す。
+      スマホ画面内の暗化は Dialog 本体(k-glass)の不透明な背景で視覚的に担保できる。 */
+.env-game .duration-400.bg-black\/50 {
+    background-color: transparent !important;
+}
+
+/* ③ color-mix(in oklab, var(--color-primary) ...) の CEF フォールバック修正
+      Tailwind v4 は CSS変数に対する透明度付き色ユーティリティ(bg-primary/15 等)を
+      color-mix(in oklab, var(--color-primary) 15%, transparent) で生成するが、
+      FiveM CEF は CSS変数を引数に含む color-mix() を解釈できない。
+      その結果、同一セレクタに先に定義された不透明な var(--color-primary) が残り、
+      キャンセルボタン(bg-primary/15 + text-primary)が真っ青(不透明)になって
+      テキストが見えなくなる。
+      primaryカラー = #007aff (app.css の --color-brand-primary 参照) を使い
+      rgba() で直接指定して上書きする。 */
+.env-game .bg-primary\/15 {
+    background-color: rgba(0, 122, 255, 0.15) !important;
+}
+.env-game .active\:bg-primary\/15:active {
+    background-color: rgba(0, 122, 255, 0.15) !important;
+}
+.env-game .active\:bg-primary\/25:active {
+    background-color: rgba(0, 122, 255, 0.25) !important;
+}
+/* bg-black/10 等も同様の問題がある可能性があるため予防的に修正 */
+.env-game .bg-black\/10 {
+    background-color: rgba(0, 0, 0, 0.10) !important;
+}
+.env-game .bg-black\/50 {
+    background-color: rgba(0, 0, 0, 0.50) !important;
+}
+.env-game .duration-400.bg-black\/50 {
+    /* Dialog バックドロップは透明のまま維持（②の上書き） */
+    background-color: transparent !important;
+}
+
+/* Navbarの標準レイアウト（ノッチ・ステータスバーとの重なり回避用） */
+.ui-navbar {
+    padding-top: 3rem !important;
+    position: sticky !important;
+    padding-bottom: 0.5rem !important;
+}
+
+/* HintsApp のポップアップ(ぶどう/ジュース/ワイン等の説明シート)で共通利用するBlockスタイル */
+.ui-popover-block {
+    @apply space-y-2 text-sm mt-4 text-gray-700 dark:text-gray-300;
+}
+
+/* HintsApp Sheet バックドロップ: 展開時に背後のUIを少し暗くする。
+   Konsta 標準の bg-black/50 は .env-game で Dialog 向けに透明化されているため、
+   HintsSheet.svelte が独自のバックドロップを描画する。PhoneFrame 内の fixed なので
+   ゲーム画面全体は暗くならない。 */
+.ui-hints-sheet-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 39;
+    border: none;
+    padding: 0;
+    margin: 0;
+    cursor: default;
+    background-color: rgba(0, 0, 0, 0.35);
+}
+.dark .ui-hints-sheet-backdrop {
+    background-color: rgba(0, 0, 0, 0.45);
+}
+
+/* システムパラメータや重要数値の強調表示（青色リンクと誤認させないための標準装飾） */
+.ui-system-value {
+    color: #d97706 !important;
+    font-weight: 700 !important;
+}
+.dark .ui-system-value {
+    color: #fbbf24 !important;
+}
+
+/* 可愛いポップ調のリンク演出 (Pop & Bounce) */
+.cyber-link {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275), color 0.2s ease;
+    text-decoration: none !important;
+    padding: 0 4px;
+}
+
+.dark .cyber-link::after {
+    background-color: rgba(129, 140, 248, 0.35);
+}
+
+/* ホバー時の挙動 */
+.cyber-link:hover {
+    transform: scale(1.08) translateY(-2px); /* ぷにっと大きくなって浮く */
+    color: #4f46e5 !important;
+}
+
+.dark .cyber-link:hover {
+    color: #a5b4fc !important;
+}
+
+.cyber-link:hover::after {
+    transform: scaleX(1);
+}
+
+/* リンク内の絵文字やアイコンをホバー時にジャンプさせる */
+.cyber-link:hover ion-icon,
+.cyber-link:hover span {
+    animation: pop-emoji-bounce 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+
+@keyframes pop-emoji-bounce {
+    0% { transform: scale(1); }
+    30% { transform: scale(1.2) translateY(-4px) rotate(-6deg); }
+    50% { transform: scale(0.9) translateY(0) rotate(4deg); }
+    100% { transform: scale(1) translateY(0) rotate(0); }
+}
+
+/* iOSメッセージ風の「入力中」タイピングインジケーター（3点バウンド） */
+.typing-indicator-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border-radius: 9999px;
+    background-color: currentColor;
+    opacity: 0.5;
+    animation: typing-dot-bounce 1.2s ease-in-out infinite;
+}
+
+.typing-indicator-dot:nth-child(2) {
+    animation-delay: 0.15s;
+}
+
+.typing-indicator-dot:nth-child(3) {
+    animation-delay: 0.3s;
+}
+
+@keyframes typing-dot-bounce {
+    0%, 60%, 100% { transform: translateY(0); opacity: 0.5; }
+    30% { transform: translateY(-4px); opacity: 1; }
+}
+
+/* チャット吹き出し内の改行を保持する（送信メッセージ側。AI側はMarkdown描画のため対象外） */
+.k-message .w-full.text-left.leading-tight {
+    white-space: pre-line;
+}
+
+/* ヒントアプリのAIアシスタント画面だけ吹き出しの表示幅を広げる（他のチャット画面には影響させない） */
+.hints-chat-messages .k-message {
+    max-width: 88%;
+}
+
+/* AIアシスタントの返信をMarkdown描画するための吹き出し内タイポグラフィ */
+.chat-markdown {
+    /* 親要素のwhite-space: pre-lineがここまで継承され、markedが出力するHTML末尾の
+       改行文字がそのまま空行として表示されてしまうのを防ぐ */
+    white-space: normal;
+    font-size: 0.875rem;
+    line-height: 1.4;
+}
+
+.chat-markdown > :first-child {
+    margin-top: 0;
+}
+
+.chat-markdown > :last-child {
+    margin-bottom: 0;
+}
+
+.chat-markdown p {
+    margin: 0.3em 0;
+}
+
+.chat-markdown strong {
+    font-weight: 600;
+}
+
+.chat-markdown ul,
+.chat-markdown ol {
+    margin: 0.4em 0;
+    padding-left: 1.25em;
+}
+
+.chat-markdown ul {
+    list-style-type: disc;
+}
+
+.chat-markdown ol {
+    list-style-type: decimal;
+}
+
+.chat-markdown li {
+    margin: 0.15em 0;
+}
+
+.chat-markdown li > p {
+    margin: 0;
+}
+
+.chat-markdown h1,
+.chat-markdown h2,
+.chat-markdown h3,
+.chat-markdown h4 {
+    font-weight: 600;
+    margin: 0.5em 0 0.3em;
+    line-height: 1.3;
+}
+
+.chat-markdown h1 { font-size: 1.05rem; }
+.chat-markdown h2 { font-size: 1rem; }
+.chat-markdown h3,
+.chat-markdown h4 { font-size: 0.95rem; }
+
+.chat-markdown code {
+    background-color: rgba(127, 127, 127, 0.18);
+    border-radius: 0.25em;
+    padding: 0.1em 0.35em;
+    font-size: 0.85em;
+}
+
+.chat-markdown pre {
+    background-color: rgba(127, 127, 127, 0.18);
+    border-radius: 0.5em;
+    padding: 0.6em 0.75em;
+    overflow-x: auto;
+    margin: 0.4em 0;
+}
+
+.chat-markdown pre code {
+    background: none;
+    padding: 0;
+}
+
+.chat-markdown a {
+    color: #2563eb;
+    text-decoration: underline;
+}
+
+.chat-markdown blockquote {
+    margin: 0.4em 0;
+    padding-left: 0.75em;
+    border-left: 3px solid rgba(127, 127, 127, 0.4);
+    opacity: 0.85;
+}
+
